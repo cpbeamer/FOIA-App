@@ -1,0 +1,205 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Agency {
+  id        String   @id @default(cuid())
+  name      String
+  acronym   String
+  jurisdiction String
+  settings  Json     @default("{}")
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  users     User[]
+  requests  Request[]
+  
+  @@index([acronym])
+}
+
+model User {
+  id        String   @id @default(cuid())
+  email     String   @unique
+  password  String
+  firstName String
+  lastName  String
+  role      String   // UserRole enum
+  agencyId  String
+  isActive  Boolean  @default(true)
+  lastLogin DateTime?
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+  
+  agency           Agency    @relation(fields: [agencyId], references: [id])
+  assignedRequests Request[] @relation("AssignedRequests")
+  auditLogs        AuditLog[]
+  redactionReviews Redaction[] @relation("ReviewedRedactions")
+  responses        Response[]
+  alerts           DeadlineAlert[] @relation("AcknowledgedAlerts")
+  
+  @@index([email])
+  @@index([agencyId])
+}
+
+model Request {
+  id              String    @id @default(cuid())
+  agencyId        String
+  referenceNumber String    @unique
+  requesterName   String
+  requesterEmail  String
+  requesterPhone  String?
+  subject         String
+  description     String    @db.Text
+  dateRangeStart  DateTime?
+  dateRangeEnd    DateTime?
+  custodians      String[]
+  keywords        String[]
+  status          String    // RequestStatus enum
+  assignedToId    String?
+  receivedDate    DateTime  @default(now())
+  dueDate         DateTime
+  completedDate   DateTime?
+  originalDocument String?  // S3 path
+  parsedMetadata  Json?
+  createdAt       DateTime  @default(now())
+  updatedAt       DateTime  @updatedAt
+  
+  agency         Agency         @relation(fields: [agencyId], references: [id])
+  assignedTo     User?          @relation("AssignedRequests", fields: [assignedToId], references: [id])
+  records        Record[]
+  redactions     Redaction[]
+  responses      Response[]
+  auditLogs      AuditLog[]
+  deadlineAlerts DeadlineAlert[]
+  searches       Search[]
+  
+  @@index([referenceNumber])
+  @@index([status])
+  @@index([dueDate])
+  @@index([agencyId])
+}
+
+model Record {
+  id           String   @id @default(cuid())
+  requestId    String
+  type         String   // RecordType enum
+  title        String
+  description  String?
+  sourceSystem String
+  originalPath String
+  storagePath  String   // S3 path
+  fileSize     Int
+  mimeType     String
+  metadata     Json
+  isResponsive Boolean  @default(true)
+  needsRedaction Boolean @default(false)
+  createdAt    DateTime @default(now())
+  updatedAt    DateTime @updatedAt
+  
+  request    Request     @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  redactions Redaction[]
+  
+  @@index([requestId])
+  @@index([type])
+}
+
+model Redaction {
+  id           String    @id @default(cuid())
+  recordId     String
+  requestId    String
+  exemption    String    // ExemptionType enum
+  reason       String    @db.Text
+  pageNumber   Int?
+  coordinates  Json?     // {x, y, width, height}
+  text         String?   @db.Text
+  suggestedBy  String    // 'AI' or 'HUMAN'
+  status       String    // RedactionStatus enum
+  reviewedById String?
+  reviewedAt   DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+  
+  record     Record   @relation(fields: [recordId], references: [id], onDelete: Cascade)
+  request    Request  @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  reviewedBy User?    @relation("ReviewedRedactions", fields: [reviewedById], references: [id])
+  
+  @@index([recordId])
+  @@index([requestId])
+  @@index([status])
+}
+
+model Response {
+  id                  String    @id @default(cuid())
+  requestId           String
+  coverLetter         String    @db.Text
+  vaughnIndex         Json      // Array of VaughnIndexEntry
+  redactedDocuments   String[]  // S3 paths
+  responsePackagePath String?   // S3 path to zip
+  submittedVia        String?   // 'PORTAL', 'EMAIL', 'MAIL'
+  submittedAt         DateTime?
+  acknowledgementId   String?
+  createdById         String
+  createdAt           DateTime  @default(now())
+  updatedAt           DateTime  @updatedAt
+  
+  request   Request @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  createdBy User    @relation(fields: [createdById], references: [id])
+  
+  @@index([requestId])
+}
+
+model AuditLog {
+  id        String   @id @default(cuid())
+  requestId String
+  userId    String
+  action    String   // AuditAction enum
+  details   Json
+  ipAddress String?
+  userAgent String?
+  timestamp DateTime @default(now())
+  
+  request Request @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  user    User    @relation(fields: [userId], references: [id])
+  
+  @@index([requestId])
+  @@index([userId])
+  @@index([timestamp])
+}
+
+model DeadlineAlert {
+  id             String    @id @default(cuid())
+  requestId      String
+  type           String    // 'DUE_SOON', 'OVERDUE', 'ESCALATION'
+  message        String
+  daysUntilDue   Int?
+  daysOverdue    Int?
+  acknowledged   Boolean   @default(false)
+  acknowledgedById String?
+  acknowledgedAt DateTime?
+  createdAt      DateTime  @default(now())
+  
+  request       Request @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  acknowledgedBy User?   @relation("AcknowledgedAlerts", fields: [acknowledgedById], references: [id])
+  
+  @@index([requestId])
+  @@index([type])
+  @@index([acknowledged])
+}
+
+model Search {
+  id          String   @id @default(cuid())
+  requestId   String
+  query       Json     // SearchQuery object
+  resultCount Int
+  results     Json     // Array of search results
+  executedAt  DateTime @default(now())
+  
+  request Request @relation(fields: [requestId], references: [id], onDelete: Cascade)
+  
+  @@index([requestId])
+}
